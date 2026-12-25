@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { createNoteQueue, localKV, type NewNote } from './lib/queue'
+  import { createNoteQueue, localKV, remember, type NewNote } from './lib/queue'
   import { writeNote } from './lib/notes'
   import { configured, supabase } from './lib/supabase'
   import { view } from './lib/view'
@@ -9,19 +9,29 @@
   import Start from './routes/Start.svelte'
 
   const KNOWN = 'notizen:known-device'
-  const queue = createNoteQueue(localKV, writeNote)
+  const windowId = crypto.randomUUID()
+  const queue = createNoteQueue(localKV, writeNote, windowId)
 
   let session = $state<'loading' | 'none' | 'active'>('loading')
   let known = $state(localKV.get(KNOWN) === '1')
   let loginOpen = $state(false)
   let tab = $state<Tab>('start')
-  let pending = $state<NewNote[]>([])
+  let pending = $state<NewNote[]>(queue.pending())
+  /** Lives here so that typed text survives switching tabs. */
+  let form = $state({ open: false, text: '', error: '' })
   /** Counts up whenever the list should be loaded again. */
   let refresh = $state(0)
 
-  // Text from a recording that was cut off by closing the app.
-  try { queue.recoverDraft() } catch { /* storage full: the draft stays for next time */ }
-  pending = queue.pending()
+  /** Rescues text that was cut off by closing the app. The lock tells other windows that this one is still open. */
+  async function recover() {
+    let open: string[] = []
+    try {
+      void navigator.locks.request(`notizen:${windowId}`, () => new Promise(() => {}))
+      open = ((await navigator.locks.query()).held ?? []).map(l => (l.name ?? '').replace('notizen:', ''))
+    } catch { /* no Web Locks: treat other windows as closed */ }
+    if (queue.recoverDrafts(open).length) sync()
+  }
+  recover()
 
   async function sync() {
     pending = queue.pending()
@@ -34,7 +44,7 @@
     const before = session
     session = s ? 'active' : 'none'
     if (s) {
-      localKV.set(KNOWN, '1'); known = true; loginOpen = false
+      remember(KNOWN, '1'); known = true; loginOpen = false
       // Not inside the callback: supabase-js holds its auth lock here.
       if (before !== 'active') setTimeout(sync)
     } else if (event === 'SIGNED_OUT' && signingOut) {
@@ -61,10 +71,10 @@
 {:else if screen === 'splash'}
   <div class="splash" aria-hidden="true"></div>
 {:else if screen === 'login'}
-  <Login />
+  <Login onCancel={known ? () => (loginOpen = false) : undefined} />
 {:else}
   {#if tab === 'start'}
-    <Start {queue} waiting={pending.length} signedOut={session === 'none'} onSaved={sync} onLogin={() => (loginOpen = true)} onSignOut={signOut} />
+    <Start {queue} bind:form waiting={pending.length} signedOut={session === 'none'} onSaved={sync} onLogin={() => (loginOpen = true)} onSignOut={signOut} />
   {:else}
     <Notes {pending} {refresh} signedIn={session === 'active'} />
   {/if}

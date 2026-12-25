@@ -1,9 +1,12 @@
 <script lang="ts">
   import Icon from '../lib/ui/Icon.svelte'
+  import { localKV, remember } from '../lib/queue'
   import { supabase } from '../lib/supabase'
 
+  let { onCancel }: { onCancel?: () => void } = $props()
+
   let step = $state<'email' | 'code'>('email')
-  let email = $state(localStorage.getItem('notizen:last-email') ?? '')
+  let email = $state(localKV.get('notizen:last-email') ?? '')
   let code = $state('')
   let busy = $state(false)
   let error = $state('')
@@ -24,7 +27,7 @@
     const { error: e } = await supabase.auth.signInWithOtp({ email: email.trim(), options: { shouldCreateUser: false } })
     busy = false
     if (e) { error = message(e); return }
-    localStorage.setItem('notizen:last-email', email.trim())
+    remember('notizen:last-email', email.trim())
     step = 'code'
   }
 
@@ -69,6 +72,7 @@
   {/if}
 
   {#if error}<p class="error" role="alert">{error}</p>{/if}
+  {#if onCancel}<button class="btn btn-plain" onclick={onCancel}>Zurück zum Notieren</button>{/if}
 </main>
 
 <style>

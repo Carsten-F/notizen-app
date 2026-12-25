@@ -1,11 +1,12 @@
 <script lang="ts">
   import { onDestroy } from 'svelte'
   import { dictationSupported, startDictation, type Dictation, type EndReason, type Lang } from '../lib/dictation'
-  import type { createNoteQueue } from '../lib/queue'
+  import { localKV, remember, type createNoteQueue } from '../lib/queue'
   import Icon from '../lib/ui/Icon.svelte'
 
-  let { queue, waiting, signedOut, onSaved, onLogin, onSignOut }: {
+  let { queue, form = $bindable(), waiting, signedOut, onSaved, onLogin, onSignOut }: {
     queue: ReturnType<typeof createNoteQueue>
+    form: { open: boolean; text: string; error: string }
     waiting: number
     signedOut: boolean
     onSaved(): void
@@ -16,37 +17,34 @@
   const UNAVAILABLE = 'Spracherkennung geht hier gerade nicht. Du kannst die Notiz tippen.'
   const canDictate = dictationSupported()
 
-  let lang = $state<Lang>(localStorage.getItem('notizen:lang') === 'en' ? 'en' : 'de')
+  let lang = $state<Lang>(localKV.get('notizen:lang') === 'en' ? 'en' : 'de')
   let dictation = $state<Dictation | null>(null)
   let live = $state('')
-  let typing = $state(false)
-  let typed = $state('')
   let saved = $state('')
   let hint = $state(canDictate ? '' : UNAVAILABLE)
-  let error = $state('')
   let menu = $state(false)
 
   function setLang(l: Lang) {
     lang = l
-    try { localStorage.setItem('notizen:lang', l) } catch { /* only the preference is lost */ }
+    remember('notizen:lang', l)
   }
 
-  function save(text: string): boolean {
-    saved = ''; error = ''
+  function save(text: string, slot: 'voice' | 'typed'): boolean {
+    saved = ''; form.error = ''
     try {
-      const note = queue.add(text, lang)
+      const note = queue.add(text, lang, slot)
       if (note) { saved = note.text; onSaved() }
       return true
     } catch {
-      error = 'Nicht gespeichert – der Speicher auf diesem Gerät ist voll oder gesperrt.'
-      typed = typed.trim() && typed !== text ? `${typed}\n${text}` : text; typing = true
+      form.error = 'Nicht gespeichert – der Speicher auf diesem Gerät ist voll oder gesperrt.'
+      form.text = form.text.trim() && form.text !== text ? `${form.text}\n${text}` : text; form.open = true
       return false
     }
   }
 
   function ended({ text, reason }: { text: string; reason: EndReason }) {
     dictation = null; live = ''
-    const ok = save(text)
+    const ok = save(text, 'voice')
     if (reason === 'denied') hint = 'Das Mikrofon ist gesperrt. Erlaube es in den Browser-Einstellungen oder tippe die Notiz.'
     else if (reason === 'unavailable') hint = UNAVAILABLE
     else if (reason === 'interrupted') hint = !text ? 'Aufnahme wurde unterbrochen.' : ok ? 'Aufnahme wurde unterbrochen. Der bisherige Text ist gespeichert.' : ''
@@ -54,7 +52,7 @@
 
   function toggle() {
     if (dictation) { dictation.stop(); return }
-    typing = false; saved = ''; hint = ''; error = ''; live = ''
+    form.open = false; form.error = ''; saved = ''; hint = ''; live = ''
     let over = false
     const d = startDictation({
       lang,
@@ -66,7 +64,10 @@
 
   function submit(ev: SubmitEvent) {
     ev.preventDefault()
-    if (typed.trim() && save(typed)) { typed = ''; typing = false }
+    if (!form.text.trim() || !save(form.text, 'typed')) return
+    form.text = ''; form.open = false
+    // A recording that could not be saved ended up in this field, so its draft is covered now.
+    queue.setDraft('', lang)
   }
 
   const focus = (el: HTMLElement) => { el.focus() }
@@ -100,18 +101,18 @@
         aria-label={dictation ? 'Aufnahme beenden' : 'Aufnahme starten'} onclick={toggle}>
         <Icon name={dictation ? 'stop' : 'mic'} size={64} />
       </button>
-      <button class="kbd" aria-label="Notiz tippen" aria-expanded={typing} disabled={!!dictation} onclick={() => (typing = !typing)}>
+      <button class="kbd" aria-label="Notiz tippen" aria-expanded={form.open} disabled={!!dictation} onclick={() => (form.open = !form.open)}>
         <Icon name="keyboard" size={28} />
       </button>
     </div>
     <p class="footnote">{dictation ? 'Tippen zum Beenden' : canDictate ? 'Tippen und sprechen' : ''}</p>
   </div>
 
-  {#if typing}
+  {#if form.open}
     <form onsubmit={submit}>
       <label class="visually-hidden" for="typed">Notiz</label>
-      <textarea id="typed" class="field" rows="4" placeholder="Notiz tippen …" bind:value={typed} {@attach focus}></textarea>
-      <button class="btn btn-primary btn-block" disabled={!typed.trim()}>Speichern</button>
+      <textarea id="typed" class="field" rows="4" placeholder="Notiz tippen …" bind:value={form.text} oninput={() => queue.setDraft(form.text, lang, 'typed')} {@attach focus}></textarea>
+      <button class="btn btn-primary btn-block" disabled={!form.text.trim()}>Speichern</button>
     </form>
   {/if}
 
@@ -121,7 +122,7 @@
     {#if hint}<p class="notice">{hint}</p>{/if}
     {#if waiting && !signedOut}<p class="footnote waiting">{waiting === 1 ? '1 Notiz wartet' : `${waiting} Notizen warten`} auf Netz</p>{/if}
   </div>
-  {#if error}<p class="notice error" role="alert">{error}</p>{/if}
+  {#if form.error}<p class="notice error" role="alert">{form.error}</p>{/if}
 </main>
 
 <style>

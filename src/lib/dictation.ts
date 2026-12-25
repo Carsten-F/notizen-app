@@ -55,7 +55,7 @@ export function startDictation({ lang, onText, onEnd, Ctor = recognitionImpl() }
     rec.continuous = !(typeof navigator !== 'undefined' && /Android/.test(navigator.userAgent))
     rec.onresult = e => {
       if (done || rec !== current) return
-      session = Array.from(e.results, r => r[0]?.transcript ?? '').join('')
+      session = Array.from(e.results, r => r[0]?.transcript ?? '').join(' ')
       onText(join(kept, session))
     }
     rec.onerror = e => {

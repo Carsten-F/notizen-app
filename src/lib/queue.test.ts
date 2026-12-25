@@ -1,5 +1,5 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { createNoteQueue, type NewNote } from './queue'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { createNoteQueue, localKV, remember, type NewNote } from './queue'
 
 function memoryKV() {
   const m = new Map<string, string>()
@@ -8,6 +8,7 @@ function memoryKV() {
     get: (k: string) => m.get(k) ?? null,
     set(k: string, v: string) { if (this.failSet) throw new Error('voll'); m.set(k, v) },
     remove: (k: string) => { m.delete(k) },
+    keys: () => [...m.keys()],
   }
 }
 
@@ -56,19 +57,53 @@ describe('flush', () => {
 })
 
 describe('Entwurf', () => {
-  it('wird genau einmal gerettet', () => {
-    q.setDraft('Reifen', 'de'); expect(q.recoverDraft()!.text).toBe('Reifen'); expect(q.recoverDraft()).toBeNull()
-    expect(q.pending()).toHaveLength(1)
+  /** A later start of the app: a new window, none of the earlier ones alive. */
+  const nextStart = (alive: string[] = []) => createNoteQueue(kv, write, 'neu').recoverDrafts(alive).map(n => n.text)
+
+  it('wird beim nächsten Start genau einmal gerettet', () => {
+    q.setDraft('Reifen', 'de')
+    expect(nextStart()).toEqual(['Reifen']); expect(nextStart()).toEqual([]); expect(texts()).toEqual(['Reifen'])
   })
   it('ist nach dem Speichern der Notiz weg', () => {
-    q.setDraft('Reifen', 'de'); q.add('Reifen', 'de'); expect(q.recoverDraft()).toBeNull()
+    q.setDraft('Reifen', 'de'); q.add('Reifen', 'de'); expect(nextStart()).toEqual([])
+  })
+  it('Speichern in einem Fenster löscht nicht den Entwurf eines anderen', () => {
+    const b = createNoteQueue(kv, write, 'b')
+    q.setDraft('läuft noch', 'de'); b.add('andere', 'de')
+    expect(nextStart()).toEqual(['läuft noch'])
+  })
+  it('der Entwurf eines noch offenen Fensters wird nicht angefasst', () => {
+    const a = createNoteQueue(kv, write, 'a')
+    a.setDraft('läuft noch', 'de')
+    expect(nextStart(['a'])).toEqual([]); expect(nextStart()).toEqual(['läuft noch'])
+  })
+  it('getippter und gesprochener Entwurf bestehen nebeneinander', () => {
+    q.setDraft('getippt', 'de', 'typed'); q.setDraft('gesprochen', 'de'); q.add('gesprochen', 'de')
+    expect(nextStart()).toEqual(['getippt'])
+  })
+  it('ein geleertes Textfeld hinterlässt keinen Entwurf', () => {
+    q.setDraft('x', 'de', 'typed'); q.setDraft('', 'de', 'typed'); expect(nextStart()).toEqual([])
   })
   it('voller Speicher wirft bei add und behält den Entwurf', () => {
     q.setDraft('wichtig', 'de'); kv.failSet = true
-    expect(() => q.add('wichtig', 'de')).toThrow(); kv.failSet = false
-    expect(q.recoverDraft()!.text).toBe('wichtig')
+    expect(() => q.add('wichtig', 'de')).toThrow()
+    expect(nextStart()).toEqual([]); kv.failSet = false
+    expect(nextStart()).toEqual(['wichtig'])
   })
   it('voller Speicher stört die laufende Aufnahme nicht', () => {
     kv.failSet = true; expect(() => q.setDraft('Text', 'de')).not.toThrow()
+  })
+})
+
+describe('gesperrter Speicher', () => {
+  beforeEach(() => vi.stubGlobal('localStorage', new Proxy({}, { get() { throw new Error('gesperrt') }, ownKeys() { throw new Error('gesperrt') } })))
+  afterEach(() => vi.unstubAllGlobals())
+  it('verhindert den Start nicht', () => {
+    const blocked = createNoteQueue(localKV, write)
+    expect(blocked.pending()).toEqual([]); expect(blocked.recoverDrafts([])).toEqual([])
+    expect(() => remember('notizen:lang', 'de')).not.toThrow()
+  })
+  it('wird beim Speichern einer Notiz gemeldet', () => {
+    expect(() => createNoteQueue(localKV, write).add('Text', 'de')).toThrow()
   })
 })

@@ -32,6 +32,10 @@ describe('startDictation', () => {
     start(); fake.emit('Reifen', ' wechseln')
     expect(onText).toHaveBeenLastCalledWith('Reifen wechseln')
   })
+  it('klebt Teile ohne Leerzeichen nicht zusammen', () => {
+    start(); fake.emit('Reifen wechseln', 'bis Freitag')
+    expect(onText).toHaveBeenLastCalledWith('Reifen wechseln bis Freitag')
+  })
   it('startet nach einer Sprechpause still neu und behält den Text', () => {
     const d = start(); fake.emit('Reifen wechseln'); fake.end()
     fake.emit('bis Freitag'); d.stop(); fake.end()
